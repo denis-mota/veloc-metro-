@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  
+  <title>VELOCÍMETRO</title>
+  
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+  
+<style>
+:root{
+  --ui-bg:#ffffffdd;
+}
+
+/* RESET */
+body{
+  margin:0;
+  font-family: Arial, sans-serif;
+  background:#f5f5f5;
+}
+
+/* MAP */
+#map{
+  position:fixed;
+  inset:0;
+}
+
+/* TOP BAR */
+.topbar{
+  position:fixed;
+  top:0;
+  width:100%;
+  padding: clamp(8px, 2vh, 16px);
+  font-size: 30px;
+  background:var(--ui-bg);
+  backdrop-filter:blur(10px);
+  text-align:center;
+  z-index:2;
+}
+
+/* SPEED */
+#spd{
+  font-size: clamp(32px, 10vw, 72px);
+  color:#000;
+  font-weight:bold;
+}
+
+/* BOTTOM PANEL */
+.panel{
+  position:fixed;
+  bottom:0;
+  width:95%;
+  background:#fff;
+  padding:
+    clamp(10px, 2vh, 20px)
+    clamp(10px, 3vw, 20px)
+    calc(clamp(10px, 2vh, 20px) + env(safe-area-inset-bottom));
+  
+  border-top-left-radius:20px;
+  border-top-right-radius:20px;
+  box-shadow:0 -5px 20px rgba(0,0,0,0.2);
+  z-index:2;
+}
+
+/* STATS */
+.stats{
+  display:flex;
+  justify-content:space-between;
+  margin-bottom: clamp(8px, 2vh, 16px);
+  font-size: clamp(14px, 4vw, 24px);
+}
+
+/* BUTTONS */
+.controls{
+  display:flex;
+  gap: clamp(8px, 2vw, 16px);
+}
+
+button{
+  flex:1;
+  padding: clamp(10px, 2vh, 18px);
+  border:none;
+  border-radius:12px;
+  background:#33ccff;
+  font-weight:bold;
+  font-size: clamp(6px, 4vw, 22px);
+}
+
+/* MELHORIA TOUCH */
+button:active{
+  transform:scale(0.97);
+}
+</style>
+</head>
+
+<body>
+  
+  <div id="map"></div>
+  
+  <div class="topbar">
+    <span id="spd">0</span> km/h
+  </div>
+  
+  <div class="panel">
+    <div class="stats">
+      <div>Máx: <span id="smax">0</span></div>
+      <div>Dist: <span id="sdist">0</span> km</div>
+    </div>
+    
+    <div class="controls">
+      <button onclick="toggleGPS()" id="btn">Iniciar</button>
+      <button onclick="resetAll()">Reset</button>
+    </div>
+  </div>
+  
+  <script>
+    /* MAP */
+    let map = L.map('map').setView([-22.9, -43.17], 15);
+    
+    /* MAPA MAIS CLARO (TIPO WAZE) */
+    L.tileLayer(
+      'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }
+    ).addTo(map);
+    
+    /* STATE */
+    let watchId = null;
+    let max = 0;
+    let distTotal = 0;
+    let last = null;
+    let route = [];
+    
+    /* DOM */
+    const spdEl = document.getElementById('spd');
+    const smaxEl = document.getElementById('smax');
+    const sdistEl = document.getElementById('sdist');
+    const btn = document.getElementById('btn');
+    
+    /* ROUTE LINE */
+    let poly = L.polyline([], {
+      color: "#007bff",
+      weight: 6
+    }).addTo(map);
+    
+    /* MARKER (TIPO SETA) */
+    let marker = L.marker([-22.9, -43.17], {
+      icon: L.divIcon({
+        html: "⬆️",
+        className: "",
+        iconSize: [20, 20]
+      })
+    }).addTo(map);
+    
+    /* DIST */
+    function dist(a, b, c, d) {
+      const R = 6371e3;
+      const φ1 = a * Math.PI / 180,
+        φ2 = c * Math.PI / 180;
+      const dφ = (c - a) * Math.PI / 180;
+      const dλ = (d - b) * Math.PI / 180;
+      
+      const x = Math.sin(dφ / 2) ** 2 +
+        Math.cos(φ1) * Math.cos(φ2) * Math.sin(dλ / 2) ** 2;
+      
+      return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+    }
+    
+    /* GPS */
+    function toggleGPS() {
+      
+      if (!watchId) {
+        
+        btn.textContent = "Parar";
+        
+        watchId = navigator.geolocation.watchPosition(pos => {
+          
+          const speed = pos.coords.speed ? pos.coords.speed * 3.6 : 0;
+          
+          if (speed > max) {
+            max = speed;
+            smaxEl.textContent = Math.floor(max);
+          }
+          
+          spdEl.textContent = Math.floor(speed);
+          
+          const { latitude, longitude } = pos.coords;
+          
+          if (last) {
+            const d = dist(last[0], last[1], latitude, longitude);
+            distTotal += d;
+            sdistEl.textContent = (distTotal / 1000).toFixed(2);
+          }
+          
+          last = [latitude, longitude];
+          
+          route.push(last);
+          poly.setLatLngs(route);
+          
+          marker.setLatLng(last);
+          
+          map.setView(last, 17);
+          
+        }, null, { enableHighAccuracy: true });
+        
+      } else {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+        btn.textContent = "Iniciar";
+      }
+    }
+    
+    /* RESET */
+    function resetAll() {
+      max = 0;
+      distTotal = 0;
+      last = null;
+      route = [];
+      
+      smaxEl.textContent = "0";
+      sdistEl.textContent = "0";
+      poly.setLatLngs([]);
+    }
+  </script>
+  
+</body>
+
+</html>
